@@ -148,7 +148,8 @@ jobs:
             KERNEL_CONFIGURE=no \
             KERNEL_BTF=no \
             KERNEL_GIT=shallow \
-            ENABLE_EXTENSIONS=netcatty-headless
+            ENABLE_EXTENSIONS=netcatty-headless \
+            COMPRESS_OUTPUTIMAGE=sha,img
 
       - name: Locate image
         id: image
