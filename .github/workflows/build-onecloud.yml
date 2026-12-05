@@ -33,7 +33,7 @@ jobs:
           armbian_kernel_branch: current   # 玩客云 S805 支持 current 或 edge
           armbian_release: bookworm        # 玩客云内存仅1G，建议用轻量级的 bookworm (Debian 12) 或 trixie
           armbian_ui: minimal              # 无桌面最小化环境
-          armbian_compress: img            # 直接输出未压缩的 .img，方便下一步直接打包
+          armbian_compress: sha,img,xz            # 直接输出未压缩的 .img，方便下一步直接打包
 
       # 2. 将官方 .img 转换为晶晨 USB Burning Tool 直刷包
       - name: Convert to Amlogic Burn Package
