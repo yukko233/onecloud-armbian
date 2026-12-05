@@ -102,6 +102,10 @@ cp -a "${NETCATTY_SOURCE_DIR}/electron/." "${STAGE_DIR}/electron/"
 
 # ── Headless runtime ──────────────────────────────────────────────
 log "building headless browser bundles"
+if [[ ! -d "${HEADLESS_DIR}/node_modules/esbuild" ]]; then
+  log "installing headless build dependencies (esbuild)"
+  (cd "${HEADLESS_DIR}" && npm ci --no-audit --no-fund)
+fi
 (
   cd "${HEADLESS_DIR}"
   NETCATTY_DIR="${NETCATTY_SOURCE_DIR}" node scripts/build-browser.cjs
