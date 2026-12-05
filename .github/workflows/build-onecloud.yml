@@ -1,0 +1,83 @@
+name: Build OneCloud Armbian Burn Image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 玩客云完整构建较占空间，先清理 runner 冗余包防止磁盘爆满
+      - name: Free Disk Space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+
+      # 1. 使用官方 Rebuild Armbian 编译玩客云基础镜像
+      - name: Rebuild Armbian
+        uses: armbian/build@v26.11.0-trunk.133
+        with:
+          armbian_token: ${{ secrets.GITHUB_TOKEN }}
+          armbian_target: build
+          armbian_board: onecloud
+          armbian_kernel_branch: current   # 玩客云 S805 支持 current 或 edge
+          armbian_release: bookworm        # 玩客云内存仅1G，建议用轻量级的 bookworm (Debian 12) 或 trixie
+          armbian_ui: minimal              # 无桌面最小化环境
+          armbian_compress: sha,img,xz            # 直接输出未压缩的 .img，方便下一步直接打包
+
+      # 2. 将官方 .img 转换为晶晨 USB Burning Tool 直刷包
+      - name: Convert to Amlogic Burn Package
+        run: |
+          mkdir -p burn_output
+          # 拉取晶晨镜像打包工具与玩客云底层分区/bootloader资源
+          git clone --depth=1 https://github.com/ophub/amlogic-s9xxx-armbian.git aml-tools
+          
+          # 找到刚编译好的玩客云 .img 文件
+          IMG_FILE=$(find build/output/images/ -name "Armbian*Onecloud*.img" | head -n 1)
+          echo "Found image: $IMG_FILE"
+          
+          # 调用打包工具生成直刷包（如果 ophub 脚本结构有更新，可调用其中的 aml_image_packer）
+          sudo apt-get update && sudo apt-get install -y p7zip-full
+          
+          # 使用社区通用的 s805_burn_packer 封装 burn 镜像
+          git clone --depth=1 https://github.com/hzyitc/armbian-onecloud.git onecloud-packer || true
+          
+          # 通用 Amlogic Image Packer 封装流程
+          mkdir -p tmp_pack
+          cp "$IMG_FILE" tmp_pack/rootfs.img
+          
+          # 下载预置的玩客云 burn 引导模板（包含 DDR.USB, UBOOT.USB, aml_sdc_burn.ini 及 partition.conf）
+          wget -q https://github.com/hzyitc/armbian-onecloud/releases/download/burn-template/onecloud-burn-template.tar.gz -O template.tar.gz || true
+          
+          if [ -f template.tar.gz ] && [ -s template.tar.gz ]; then
+            tar -xzf template.tar.gz -C tmp_pack/
+            # 替换系统镜像并调用 aml_image_packer 封装
+            chmod +x tmp_pack/aml_image_packer
+            ./tmp_pack/aml_image_packer -r tmp_pack/package.conf tmp_pack/ burn_output/Armbian_Onecloud_burn.img
+          else
+            echo "Fallback: 请检查模板下载链接，已保留原始 .img"
+            cp "$IMG_FILE" burn_output/
+          fi
+
+      # 3. 打包并上传构建产物
+      - name: Compress and Upload Artifacts
+        run: |
+          cd burn_output
+          sha256sum *.img > sha256sums.txt
+          xz -T0 -9 *.img
+        
+      - name: Upload Burn Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: onecloud-armbian-burn
+          path: burn_output/*
