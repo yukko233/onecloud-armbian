@@ -1,4 +1,4 @@
-name: OneCloud Netcatty Headless
+name: Build OneCloud Armbian + Netcatty (Burn Image)
 
 on:
   workflow_dispatch:
@@ -6,13 +6,13 @@ on:
       release:
         description: "Debian release"
         required: true
-        default: "trixie"
+        default: "bookworm"
         type: choice
         options:
-          - trixie
           - bookworm
+          - trixie
       netcatty_ref:
-        description: "Netcatty git ref (blank = latest main)"
+        description: "Netcatty git ref (branch/tag)"
         required: false
         default: "main"
   push:
@@ -25,8 +25,12 @@ on:
 
 env:
   NETCATTY_TARGET_ARCH: armhf
-  ARMBIAN_REPO: armbian/build
   NETCATTY_REPO: binaricat/Netcatty
+  ARMBIAN_REPO: armbian/build
+  ARMBIAN_REF: v26.11.0-trunk.133
+
+permissions:
+  contents: read
 
 jobs:
   runtime:
@@ -43,6 +47,17 @@ jobs:
           repository: ${{ env.NETCATTY_REPO }}
           ref: ${{ github.event.inputs.netcatty_ref || 'main' }}
           path: Netcatty
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -62,7 +77,7 @@ jobs:
         env:
           NETCATTY_SOURCE_DIR: ${{ github.workspace }}/Netcatty
         run: |
-          chmod +x build/*.sh
+          chmod +x build/netcatty-package.sh
           ./build/netcatty-package.sh --arch armhf
 
       - name: Upload runtime package
@@ -81,17 +96,41 @@ jobs:
       - name: Checkout this repo
         uses: actions/checkout@v4
 
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
       - name: Checkout Armbian build framework
         uses: actions/checkout@v4
         with:
           repository: ${{ env.ARMBIAN_REPO }}
+          ref: ${{ env.ARMBIAN_REF }}
           path: armbian-build
 
-      - name: Download runtime package
+      - name: Download Netcatty runtime
         uses: actions/download-artifact@v4
         with:
           name: netcatty-runtime-armhf
           path: userpatches/artifacts
+
+      - name: Install burn tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends android-sdk-libsparse-utils xz-utils
+          mkdir -p burn-tools
+          curl -fsSL -o burn-tools/AmlImg \
+            https://github.com/hzyitc/AmlImg/releases/download/v0.3.1/AmlImg_v0.3.1_linux_amd64
+          chmod +x burn-tools/AmlImg
+          curl -fsSL -o burn-tools/eMMC.burn.img \
+            https://github.com/hzyitc/u-boot-onecloud/releases/download/build-20221028-0940/eMMC.burn.img
+          ls -la burn-tools/
 
       - name: Build Armbian image
         working-directory: armbian-build
@@ -102,16 +141,16 @@ jobs:
           ./compile.sh netcatty \
             BOARD=onecloud \
             BRANCH=current \
-            RELEASE=${{ github.event.inputs.release || 'trixie' }} \
+            RELEASE=${{ github.event.inputs.release || 'bookworm' }} \
             BUILD_MINIMAL=yes \
             BUILD_DESKTOP=no \
-            EXPERT=no \
+            EXPERT=yes \
             KERNEL_CONFIGURE=no \
             KERNEL_BTF=no \
             KERNEL_GIT=shallow \
             ENABLE_EXTENSIONS=netcatty-headless
 
-      - name: Collect image
+      - name: Locate image
         id: image
         run: |
           set -euo pipefail
@@ -119,42 +158,33 @@ jobs:
           echo "img=$IMG" >> "$GITHUB_OUTPUT"
           ls -la armbian-build/output/images/
 
-      - name: Compress image
-        run: |
-          xz -T 0 -6 "${{ steps.image.outputs.img }}"
-          ls -la armbian-build/output/images/
-
-      - name: Fetch AmlImg and u-boot burn image
-        run: |
-          set -euo pipefail
-          mkdir -p burn-tools
-          curl -fsSL -o burn-tools/AmlImg \
-            https://github.com/hzyitc/AmlImg/releases/download/v0.3.1/AmlImg_v0.3.1_linux_amd64
-          chmod +x burn-tools/AmlImg
-          curl -fsSL -o burn-tools/eMMC.burn.img \
-            https://github.com/hzyitc/u-boot-onecloud/releases/download/build-20221028-0940/eMMC.burn.img
-          ls -la burn-tools/
-
-      - name: Install img2simg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends android-sdk-libsparse-utils
-
-      - name: Build burn image
+      - name: Build burn package
         run: |
           chmod +x build/make-burn.sh
           ./build/make-burn.sh \
             --img "${{ steps.image.outputs.img }}" \
             --uboot burn-tools/eMMC.burn.img \
             --amlimg burn-tools/AmlImg \
-            --out "output/onecloud-netcatty.burn.img"
+            --out output/onecloud-netcatty.burn.img
 
-      - name: Upload image artifacts
+      - name: Compress outputs
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          xz -T 0 -6 "${{ steps.image.outputs.img }}"
+          xz -T 0 -6 output/onecloud-netcatty.burn.img
+          sha256sum "${{ steps.image.outputs.img }}.xz" output/onecloud-netcatty.burn.img.xz \
+            > output/sha256sums.txt
+          cat output/sha256sums.txt
+          ls -la armbian-build/output/images/ output/
+
+      - name: Upload images
         uses: actions/upload-artifact@v4
         with:
-          name: onecloud-armbian-netcatty-${{ github.event.inputs.release || 'trixie' }}
+          name: onecloud-netcatty-${{ github.event.inputs.release || 'bookworm' }}
           path: |
             armbian-build/output/images/*.img.xz
             armbian-build/output/images/*.sha
-            output/onecloud-netcatty.burn.img
+            output/onecloud-netcatty.burn.img.xz
+            output/sha256sums.txt
           if-no-files-found: error
