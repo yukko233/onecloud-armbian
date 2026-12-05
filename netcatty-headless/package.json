@@ -1,0 +1,23 @@
+{
+  "name": "netcatty-headless",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Headless web + MCP runtime for Netcatty on Armbian (OneCloud / armhf).",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:browser": "esbuild src/browser/entry.js --bundle --format=iife --global-name=__NetcattyHeadlessBoot --target=es2020 --outfile=dist/public/netcatty-headless.js",
+    "build:preload": "esbuild src/browser/preload-entry.js --bundle --format=iife --target=es2020 --platform=browser --external:electron --outfile=dist/public/preload.js",
+    "build": "npm run build:browser && npm run build:preload",
+    "start": "node src/server/start.cjs",
+    "test": "node test/smoke.test.cjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.2"
+  }
+}

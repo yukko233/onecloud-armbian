@@ -1,0 +1,42 @@
+[Unit]
+Description=Netcatty Headless (Web UI + external MCP) for OneCloud
+Documentation=https://github.com/armbian/build/tree/main/userpatches
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/netcatty
+Environment=NODE_ENV=production
+Environment=NETCATTY_DIR=/opt/netcatty
+Environment=NETCATTY_HEADLESS_HOST=0.0.0.0
+Environment=NETCATTY_HEADLESS_PORT=8080
+Environment=NETCATTY_HEADLESS_DATA_DIR=/var/lib/netcatty
+Environment=NETCATTY_PLUGIN_DEV=0
+# External MCP. Enabled from the Web UI (Settings -> AI -> External MCP) or
+# preconfigured in /etc/default/netcatty-headless.
+EnvironmentFile=-/etc/default/netcatty-headless
+
+# OneCloud has 1 GB RAM. Keep the V8 heap modest and enable zram-friendly GC.
+Environment=NODE_OPTIONS=--max-old-space-size=384 --optimize-for-size
+ExecStart=/usr/local/bin/node /opt/netcatty/headless/server/start.cjs
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+
+# Hardening: the runtime only needs its data dir, /opt and /proc.
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/netcatty /tmp
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

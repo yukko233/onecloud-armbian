@@ -1,0 +1,43 @@
+"use strict";
+
+/**
+ * Headless UI adjustments. Netcatty's desktop chrome assumes a native window
+ * frame; the browser tab needs the drag region and tray affordances removed.
+ * Kept tiny on purpose: everything else uses the shipped renderer styles.
+ */
+
+html,
+body {
+  overscroll-behavior: none;
+}
+
+/* The browser tab already provides window controls. */
+[data-netcatty-window-drag],
+.app-drag {
+  -webkit-app-region: no-drag !important;
+}
+
+/* Hide native-only window buttons rendered by the desktop shell. */
+[data-netcatty-window-controls],
+[data-titlebar-controls] {
+  display: none !important;
+}
+
+/* Settings is a hash route rather than a separate native window. */
+.app-settings-window-only {
+  display: none !important;
+}
+
+/* Wider scrollbars on touch devices keep terminal/SFTP panes scrollable. */
+@media (pointer: coarse) {
+  ::-webkit-scrollbar {
+    width: 14px !important;
+    height: 14px !important;
+  }
+}
+
+/* Long-press context menus must not trigger browser text selection inside
+   terminal xterm canvases. */
+.xterm .xterm-screen canvas {
+  touch-action: none;
+}

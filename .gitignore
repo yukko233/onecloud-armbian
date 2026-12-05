@@ -1,0 +1,18 @@
+# build outputs
+output/
+build/artifacts/
+build/stage/
+userpatches/artifacts/*
+!userpatches/artifacts/.gitkeep
+
+# Netcatty runtime dependencies / bundles
+netcatty-headless/node_modules/
+netcatty-headless/dist/
+netcatty-headless/.data/
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

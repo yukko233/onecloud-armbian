@@ -1,0 +1,160 @@
+name: OneCloud Netcatty Headless
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Debian release"
+        required: true
+        default: "trixie"
+        type: choice
+        options:
+          - trixie
+          - bookworm
+      netcatty_ref:
+        description: "Netcatty git ref (blank = latest main)"
+        required: false
+        default: "main"
+  push:
+    branches: [main]
+    paths:
+      - "netcatty-headless/**"
+      - "userpatches/**"
+      - "build/**"
+      - ".github/workflows/**"
+
+env:
+  NETCATTY_TARGET_ARCH: armhf
+  ARMBIAN_REPO: armbian/build
+  NETCATTY_REPO: binaricat/Netcatty
+
+jobs:
+  runtime:
+    name: Netcatty runtime (armhf)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+
+      - name: Checkout Netcatty
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.NETCATTY_REPO }}
+          ref: ${{ github.event.inputs.netcatty_ref || 'main' }}
+          path: Netcatty
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Build Netcatty renderer
+        working-directory: Netcatty
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Build headless runtime (armhf)
+        env:
+          NETCATTY_SOURCE_DIR: ${{ github.workspace }}/Netcatty
+        run: |
+          chmod +x build/*.sh
+          ./build/netcatty-package.sh --arch armhf
+
+      - name: Upload runtime package
+        uses: actions/upload-artifact@v4
+        with:
+          name: netcatty-runtime-armhf
+          path: build/artifacts/netcatty-runtime-*.tar.gz
+          if-no-files-found: error
+
+  firmware:
+    name: Armbian image + burn package
+    runs-on: ubuntu-24.04
+    needs: runtime
+    timeout-minutes: 240
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+
+      - name: Checkout Armbian build framework
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.ARMBIAN_REPO }}
+          path: armbian-build
+
+      - name: Download runtime package
+        uses: actions/download-artifact@v4
+        with:
+          name: netcatty-runtime-armhf
+          path: userpatches/artifacts
+
+      - name: Build Armbian image
+        working-directory: armbian-build
+        env:
+          USERPATCHES_PATH: ${{ github.workspace }}/userpatches
+        run: |
+          chmod +x compile.sh
+          ./compile.sh netcatty \
+            BOARD=onecloud \
+            BRANCH=current \
+            RELEASE=${{ github.event.inputs.release || 'trixie' }} \
+            BUILD_MINIMAL=yes \
+            BUILD_DESKTOP=no \
+            EXPERT=no \
+            KERNEL_CONFIGURE=no \
+            KERNEL_BTF=no \
+            KERNEL_GIT=shallow \
+            ENABLE_EXTENSIONS=netcatty-headless
+
+      - name: Collect image
+        id: image
+        run: |
+          set -euo pipefail
+          IMG="$(ls armbian-build/output/images/*.img | head -n1)"
+          echo "img=$IMG" >> "$GITHUB_OUTPUT"
+          ls -la armbian-build/output/images/
+
+      - name: Compress image
+        run: |
+          xz -T 0 -6 "${{ steps.image.outputs.img }}"
+          ls -la armbian-build/output/images/
+
+      - name: Fetch AmlImg and u-boot burn image
+        run: |
+          set -euo pipefail
+          mkdir -p burn-tools
+          curl -fsSL -o burn-tools/AmlImg \
+            https://github.com/hzyitc/AmlImg/releases/download/v0.3.1/AmlImg_v0.3.1_linux_amd64
+          chmod +x burn-tools/AmlImg
+          curl -fsSL -o burn-tools/eMMC.burn.img \
+            https://github.com/hzyitc/u-boot-onecloud/releases/download/build-20221028-0940/eMMC.burn.img
+          ls -la burn-tools/
+
+      - name: Install img2simg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends android-sdk-libsparse-utils
+
+      - name: Build burn image
+        run: |
+          chmod +x build/make-burn.sh
+          ./build/make-burn.sh \
+            --img "${{ steps.image.outputs.img }}" \
+            --uboot burn-tools/eMMC.burn.img \
+            --amlimg burn-tools/AmlImg \
+            --out "output/onecloud-netcatty.burn.img"
+
+      - name: Upload image artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: onecloud-armbian-netcatty-${{ github.event.inputs.release || 'trixie' }}
+          path: |
+            armbian-build/output/images/*.img.xz
+            armbian-build/output/images/*.sha
+            output/onecloud-netcatty.burn.img
+          if-no-files-found: error
